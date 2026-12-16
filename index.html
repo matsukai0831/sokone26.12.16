@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ふたりの底値帳 v1.3</title>
+  <title>ふたりの底値帳 v1.4</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -42,7 +42,7 @@
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
 
-    const APP_VERSION = "v1.3";
+    const APP_VERSION = "v1.4";
 
     const ALLOWED_EMAILS = [
       "kaikaikaikaikaitokunezweb@gmail.com",
@@ -69,21 +69,45 @@
       "Yahoo!ショッピング"
     ];
 
-    const CATEGORIES = ["食料品", "飲料・お酒", "日用品・洗剤", "ベビー・衛生", "ペット・その他"];
+    const CATEGORIES = ["食料品", "飲料・お酒", "日用品・洗剤", "カー用品・DIY", "ベビー・衛生", "ペット・その他"];
     const UNITS = ["個", "g", "ml", "枚", "本", "箱", "回分", "袋", "パック", "kg", "L"];
+
+    // 全角英数字・記号・スペースを半角に正規化
+    function toHalfWidth(str) {
+      if (!str) return "";
+      return str
+        .replace(/[！-～]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
+        .replace(/ /g, " ")
+        .trim();
+    }
+
+    // 表記ゆれ・容量違いを吸収してグループ用のベース商品名を作る
+    // 例: "無洗米１０kg" / "無洗米 5ｋｇ" -> "無洗米"
+    function getBaseProductName(rawName) {
+      const half = toHalfWidth(rawName);
+      if (!half) return "";
+
+      let cleaned = half
+        // カッコ内の容量表記を削除 例: (10kg), 【500ml】
+        .replace(/[\(\[【（]\s*\d+(?:\.\d+)?\s*(?:kg|g|ml|l|cc|リットル|回分|回|個入|個|コ|枚入|枚|本入|本|箱入|箱|袋入|袋|パック|p)\s*[\)\]】）]/gi, " ")
+        // 末尾や途中の容量表記を削除 例: 10kg, 5kg, 800ml, 10個入
+        .replace(/\d+(?:\.\d+)?\s*(?:kg|g|ml|l|cc|リットル|回分|回|個入|個|コ|枚入|枚|本入|本|箱入|箱|コパック|袋入|袋|パック|p)(?=$|\s|[^a-zA-Z0-9])/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      return cleaned || half;
+    }
 
     // 商品名から数量と単位を自動抽出
     function extractQuantityAndUnit(text) {
       if (!text) return { qty: "", unit: "個" };
-      const normalized = text
-        .replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
-        .replace(/．/g, ".");
+      const normalized = toHalfWidth(text);
 
       const patterns = [
-        { regex: /(\d+(?:\.\d+)?)\s*(?:kg|ｋｇ)/i, unit: "kg" },
-        { regex: /(\d+(?:\.\d+)?)\s*(?:g|ｇ)(?![a-zA-Z])/i, unit: "g" },
-        { regex: /(\d+(?:\.\d+)?)\s*(?:ml|ｍｌ|cc)/i, unit: "ml" },
-        { regex: /(\d+(?:\.\d+)?)\s*(?:l|ｌ|リットル)(?![a-zA-Z])/i, unit: "L" },
+        { regex: /(\d+(?:\.\d+)?)\s*kg/i, unit: "kg" },
+        { regex: /(\d+(?:\.\d+)?)\s*g(?![a-zA-Z])/i, unit: "g" },
+        { regex: /(\d+(?:\.\d+)?)\s*(?:ml|cc)/i, unit: "ml" },
+        { regex: /(\d+(?:\.\d+)?)\s*(?:l|リットル)(?![a-zA-Z])/i, unit: "L" },
         { regex: /(\d+)\s*(?:回分|回)/, unit: "回分" },
         { regex: /(\d+)\s*(?:個入|個|コ)/, unit: "個" },
         { regex: /(\d+)\s*(?:枚入|枚)/, unit: "枚" },
@@ -125,7 +149,7 @@
       return { perUnit: price / q, label: `1${unit}あたり` };
     }
 
-    // 外部APIでJANコード検索（Yahoo!ショッピング + Open Food Facts）
+    // 外部APIでJANコード検索
     async function lookupJanExternal(jan) {
       const cleanJan = (jan || "").replace(/\D/g, "");
       if (!cleanJan) return null;
@@ -181,25 +205,247 @@
       return null;
     }
 
-    // 価格推移グラフモーダル（軽量SVG実装）
+    // 記録編集モーダル
+    function EditRecordModal({ record, stores, onSave, onClose }) {
+      const [janCode, setJanCode] = useState(record.jan || "");
+      const [productName, setProductName] = useState(record.productName || "");
+      const [category, setCategory] = useState(record.category || CATEGORIES[0]);
+      const [store, setStore] = useState(() =>
+        stores.includes(record.store) ? record.store : "__custom__"
+      );
+      const [customStore, setCustomStore] = useState(() =>
+        stores.includes(record.store) ? "" : (record.store || "")
+      );
+      const [rawPrice, setRawPrice] = useState(String(record.price || ""));
+      const [taxMode, setTaxMode] = useState("included");
+      const [quantity, setQuantity] = useState(String(record.quantity || "1"));
+      const [unit, setUnit] = useState(record.unit || "個");
+      const [memo, setMemo] = useState(record.memo || "");
+      const [recordDate, setRecordDate] = useState(record.date || new Date().toISOString().slice(0, 10));
+      const [saving, setSaving] = useState(false);
+
+      const taxIncludedPrice = useMemo(() => {
+        const p = Number(rawPrice) || 0;
+        if (p <= 0) return 0;
+        if (taxMode === "8") return Math.floor(p * 1.08);
+        if (taxMode === "10") return Math.floor(p * 1.10);
+        return p;
+      }, [rawPrice, taxMode]);
+
+      const previewUnitInfo = useMemo(() => {
+        return calcUnitPrice(taxIncludedPrice, quantity, unit);
+      }, [taxIncludedPrice, quantity, unit]);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (saving) return;
+        const isCustom = store === "__custom__";
+        const finalStore = isCustom ? customStore.trim() : store;
+        if (!productName.trim() || !finalStore || taxIncludedPrice <= 0) return;
+
+        setSaving(true);
+        try {
+          const qtyNum = Math.max(0.01, Number(quantity) || 1);
+          const unitInfo = calcUnitPrice(taxIncludedPrice, qtyNum, unit);
+          const cleanJan = janCode.replace(/\D/g, "");
+
+          await onSave(record.id, {
+            jan: cleanJan,
+            productName: productName.trim(),
+            category,
+            store: finalStore,
+            price: taxIncludedPrice,
+            quantity: qtyNum,
+            unit,
+            perUnitPrice: Number(unitInfo.perUnit.toFixed(2)),
+            perUnitLabel: unitInfo.label,
+            memo: memo.trim(),
+            date: recordDate
+          }, isCustom);
+          onClose();
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form onSubmit={handleSubmit} className="bg-white w-full max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3.5">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+              <h3 className="font-bold text-base text-slate-800">✏️ 価格記録を編集</h3>
+              <button type="button" onClick={onClose} className="text-sm text-slate-400 hover:text-slate-600 px-2 py-1">閉じる</button>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">商品名 *</label>
+              <input
+                type="text"
+                required
+                value={productName}
+                onChange={e => setProductName(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:border-indigo-500"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                グループ名判定：{getBaseProductName(productName)}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">カテゴリー</label>
+                <select
+                  value={category}
+                  onChange={e => setCategory(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                >
+                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">購入先 *</label>
+                <select
+                  value={store}
+                  onChange={e => setStore(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold"
+                >
+                  {stores.map(s => <option key={s} value={s}>{s}</option>)}
+                  <option value="__custom__">＋ その他のお店を入力</option>
+                </select>
+              </div>
+            </div>
+
+            {store === "__custom__" && (
+              <input
+                type="text"
+                required
+                placeholder="お店の名前を入力"
+                value={customStore}
+                onChange={e => setCustomStore(e.target.value)}
+                className="w-full px-3 py-2 bg-indigo-50/50 border border-indigo-200 rounded-xl text-sm font-medium"
+              />
+            )}
+
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
+              <div className="flex justify-between items-center">
+                <label className="text-xs text-slate-600 font-bold">価格（円）*</label>
+                <div className="flex gap-1">
+                  {[
+                    { id: "included", label: "税込" },
+                    { id: "8", label: "税抜8%" },
+                    { id: "10", label: "税抜10%" }
+                  ].map(t => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() => setTaxMode(t.id)}
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                        taxMode === t.id ? "bg-indigo-600 text-white" : "bg-white text-slate-600 border border-slate-200"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  value={rawPrice}
+                  onChange={e => setRawPrice(e.target.value)}
+                  className="w-1/2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-lg font-bold"
+                />
+                <div className="w-1/2 text-right">
+                  <div className="text-[11px] text-slate-400">保存される税込価格</div>
+                  <div className="text-base font-bold text-indigo-700">¥{taxIncludedPrice.toLocaleString()}</div>
+                </div>
+              </div>
+
+              <div className="pt-1 border-t border-slate-200/70">
+                <label className="block text-xs text-slate-500 mb-1">内容量・個数（単価計算用）</label>
+                <div className="flex gap-2 items-center">
+                  <input
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    value={quantity}
+                    onChange={e => setQuantity(e.target.value)}
+                    className="w-1/2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold"
+                  />
+                  <select
+                    value={unit}
+                    onChange={e => setUnit(e.target.value)}
+                    className="w-1/2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm"
+                  >
+                    {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                </div>
+                {taxIncludedPrice > 0 && (
+                  <div className="text-xs text-indigo-700 font-bold mt-1.5 text-right">
+                    実質単価：{previewUnitInfo.label} ¥{previewUnitInfo.perUnit.toFixed(1)}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">日付</label>
+                <input
+                  type="date"
+                  value={recordDate}
+                  onChange={e => setRecordDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">JANコード（任意）</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={janCode}
+                  onChange={e => setJanCode(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">メモ</label>
+              <input
+                type="text"
+                placeholder="例: 火曜特売、クーポン込"
+                value={memo}
+                onChange={e => setMemo(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full py-3 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+            >
+              {saving ? "更新中..." : "変更を保存する"}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    // 価格推移グラフモーダル（SVG実装）
     function PriceTrendModal({ target, records, onClose }) {
       const [metric, setMetric] = useState("unit");
-      const [scope, setScope] = useState("exact");
       const [selectedIdx, setSelectedIdx] = useState(null);
 
-      const series = useMemo(() => {
-        const targetName = (target.productName || "").trim().toLowerCase();
-        const targetJan = (target.jan || "").trim();
-        const shortKeyword = targetName.split(/[\s ]+/)[0].slice(0, 6);
+      const targetBase = useMemo(() => getBaseProductName(target.baseName || target.productName).toLowerCase(), [target]);
 
+      const series = useMemo(() => {
         const matched = records.filter(r => {
-          if (scope === "exact") {
-            if (targetJan && r.jan) return r.jan === targetJan;
-            return (r.productName || "").trim().toLowerCase() === targetName;
-          } else {
-            if (!shortKeyword) return true;
-            return (r.productName || "").toLowerCase().includes(shortKeyword);
-          }
+          const rBase = getBaseProductName(r.productName).toLowerCase();
+          return rBase === targetBase;
         });
 
         return [...matched].sort((a, b) => {
@@ -208,7 +454,7 @@
           if (dA !== dB) return dA.localeCompare(dB);
           return (a.createdAt || 0) - (b.createdAt || 0);
         });
-      }, [target, records, scope]);
+      }, [targetBase, records]);
 
       useEffect(() => {
         if (series.length > 0) {
@@ -273,53 +519,30 @@
             <div className="flex justify-between items-start gap-2 border-b border-slate-100 pb-2.5">
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-indigo-600">📈 価格・底値の推移グラフ</div>
-                <h3 className="font-bold text-base text-slate-800 truncate">{target.productName}</h3>
+                <h3 className="font-bold text-base text-slate-800 truncate">{target.baseName || target.productName}</h3>
               </div>
               <button onClick={onClose} className="text-sm text-slate-400 hover:text-slate-600 px-2 py-1 shrink-0">閉じる</button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="flex bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setMetric("unit")}
-                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
-                    metric === "unit" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
-                  }`}
-                >
-                  実質単価
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMetric("total")}
-                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
-                    metric === "total" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
-                  }`}
-                >
-                  本体価格
-                </button>
-              </div>
-
-              <div className="flex bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setScope("exact")}
-                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
-                    scope === "exact" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"
-                  }`}
-                >
-                  この商品のみ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScope("broad")}
-                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
-                    scope === "broad" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"
-                  }`}
-                >
-                  サイズ違い含む
-                </button>
-              </div>
+            <div className="flex bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setMetric("unit")}
+                className={`flex-1 py-1 text-xs font-bold rounded-lg transition ${
+                  metric === "unit" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
+                }`}
+              >
+                📏 実質単価の推移（容量違い比較）
+              </button>
+              <button
+                type="button"
+                onClick={() => setMetric("total")}
+                className={`flex-1 py-1 text-xs font-bold rounded-lg transition ${
+                  metric === "total" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
+                }`}
+              >
+                💰 本体価格の推移
+              </button>
             </div>
 
             {stats && (
@@ -577,9 +800,9 @@
       const [tab, setTab] = useState("shopping");
       const [searchQuery, setSearchQuery] = useState("");
       const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("すべて");
-      const [compareMode, setCompareMode] = useState("unit");
 
       const [trendTarget, setTrendTarget] = useState(null);
+      const [editingRecord, setEditingRecord] = useState(null);
 
       // 買い物リスト用
       const [newShoppingItem, setNewShoppingItem] = useState("");
@@ -679,6 +902,16 @@
         return () => { unsubProd(); unsubRec(); unsubShop(); unsubStores(); };
       }, [user]);
 
+      // 商品名入力時に数量・単位を自動推測補助
+      const handleProductNameChange = (val) => {
+        setProductName(val);
+        const extracted = extractQuantityAndUnit(val);
+        if (extracted.qty && extracted.qty !== "1") {
+          setQuantity(extracted.qty);
+          setUnit(extracted.unit);
+        }
+      };
+
       const handleAddShoppingItem = async (e) => {
         e.preventDefault();
         const trimmed = newShoppingItem.trim();
@@ -769,11 +1002,11 @@
       };
 
       const findBestMatchesForItem = (itemName) => {
-        const q = (itemName || "").trim().toLowerCase();
+        const q = toHalfWidth(itemName).toLowerCase();
         if (!q) return [];
         const matches = records.filter(r =>
-          (r.productName || "").toLowerCase().includes(q) ||
-          (r.memo || "").toLowerCase().includes(q)
+          toHalfWidth(r.productName || "").toLowerCase().includes(q) ||
+          toHalfWidth(r.memo || "").toLowerCase().includes(q)
         );
         return [...matches].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
       };
@@ -896,13 +1129,13 @@
         if (mode === "search") {
           setTab("search");
           if (savedProduct) {
-            setSearchQuery(savedProduct.name);
+            setSearchQuery(getBaseProductName(savedProduct.name));
             setLookupStatus(`専用辞書からヒット: ${savedProduct.name}`);
           } else {
             setLookupStatus("バーコード情報を検索中...");
             const ext = await lookupJanExternal(cleanCode);
             if (ext) {
-              setSearchQuery(ext.name);
+              setSearchQuery(getBaseProductName(ext.name));
               setLookupStatus(`${ext.source}から取得: ${ext.name}`);
             } else {
               setSearchQuery(cleanCode);
@@ -935,7 +1168,7 @@
         }
       };
 
-      // 価格記録の保存（エラーハンドリング・保存中ガード付き）
+      // 新規価格記録の保存
       const handleSaveRecord = async (e) => {
         e.preventDefault();
         if (isSaving) return;
@@ -1001,6 +1234,7 @@
             createdAt: Date.now()
           });
 
+          const savedBaseName = getBaseProductName(productName.trim());
           setRawPrice("");
           setMemo("");
           if (isCustom) {
@@ -1009,16 +1243,44 @@
           }
           setLookupStatus(`「${productName.trim()}」（${finalStore} ¥${taxIncludedPrice.toLocaleString()}）を記録しました！`);
           setTab("search");
-          setSearchQuery(productName.trim());
+          setSearchQuery(savedBaseName);
         } catch (err) {
           console.error("Save error:", err);
           if (err.code === "permission-denied") {
-            setSaveError("Firebaseのセキュリティルールで書き込みが拒否されました（sokone_rooms/kaito_ayumi の許可設定を確認してください）。");
+            setSaveError("Firebaseのセキュリティルールで書き込みが拒否されました。");
           } else {
             setSaveError(`保存に失敗しました: ${err.message}`);
           }
         } finally {
           setIsSaving(false);
+        }
+      };
+
+      // 既存記録の編集保存
+      const handleUpdateRecord = async (recordId, updatedData, isNewStore) => {
+        try {
+          setSaveError("");
+          if (isNewStore && !stores.includes(updatedData.store)) {
+            await saveStoreList([...stores, updatedData.store]);
+          }
+          const { db, doc, updateDoc, setDoc } = window.fb;
+          await updateDoc(doc(db, `${ROOM_PATH}/prices`, recordId), {
+            ...updatedData,
+            updatedAt: Date.now()
+          });
+          if (updatedData.jan) {
+            await setDoc(doc(db, `${ROOM_PATH}/products`, updatedData.jan), {
+              jan: updatedData.jan,
+              name: updatedData.productName,
+              category: updatedData.category,
+              defaultQty: updatedData.quantity,
+              defaultUnit: updatedData.unit,
+              updatedAt: Date.now()
+            }, { merge: true });
+          }
+          setLookupStatus(`「${updatedData.productName}」の記録を更新しました！`);
+        } catch (err) {
+          setSaveError(`更新に失敗しました: ${err.message}`);
         }
       };
 
@@ -1032,34 +1294,32 @@
         }
       };
 
+      // 検索フィルタ（全角・半角のゆれを吸収して検索）
       const filteredRecords = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
+        const q = toHalfWidth(searchQuery).toLowerCase();
         return records.filter(r => {
           const matchCat = selectedCategoryFilter === "すべて" || r.category === selectedCategoryFilter;
           if (!matchCat) return false;
           if (!q) return true;
           return (
-            (r.productName || "").toLowerCase().includes(q) ||
+            toHalfWidth(r.productName || "").toLowerCase().includes(q) ||
             (r.jan || "").includes(q) ||
-            (r.store || "").toLowerCase().includes(q) ||
-            (r.memo || "").toLowerCase().includes(q)
+            toHalfWidth(r.store || "").toLowerCase().includes(q) ||
+            toHalfWidth(r.memo || "").toLowerCase().includes(q)
           );
         });
       }, [records, searchQuery, selectedCategoryFilter]);
 
-      const flatUnitSortedRecords = useMemo(() => {
-        return [...filteredRecords].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
-      }, [filteredRecords]);
-
+      // 表記ゆれ・容量違いを吸収して同じ商品グループにまとめる
       const groupedComparisons = useMemo(() => {
         const map = new Map();
         filteredRecords.forEach(item => {
-          const key = item.jan ? `jan:${item.jan}` : `name:${item.productName.trim().toLowerCase()}`;
+          const baseName = getBaseProductName(item.productName);
+          const key = `base:${baseName.toLowerCase()}`;
           if (!map.has(key)) {
             map.set(key, {
               key,
-              productName: item.productName,
-              jan: item.jan,
+              baseName,
               category: item.category,
               entries: []
             });
@@ -1068,6 +1328,7 @@
         });
 
         return Array.from(map.values()).map(g => {
+          // グループ内では実質単価が安い順に並べる
           const sorted = [...g.entries].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
           return {
             ...g,
@@ -1112,7 +1373,7 @@
                 <h1 className="font-bold text-lg text-slate-800">ふたりの底値帳</h1>
                 <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{APP_VERSION}</span>
               </div>
-              <p className="text-[11px] text-slate-400">登録商品 {products.length}種 / 価格データ {records.length}件</p>
+              <p className="text-[11px] text-slate-400">商品グループ {groupedComparisons.length}種 / 価格データ {records.length}件</p>
             </div>
             <button onClick={handleLogout} className="text-xs text-slate-400 hover:text-slate-600">
               ログアウト
@@ -1180,7 +1441,7 @@
                 <form onSubmit={handleAddShoppingItem} className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="買うものを入力（例: 洗剤、卵）"
+                    placeholder="買うものを入力（例: 無洗米、洗剤）"
                     value={newShoppingItem}
                     onChange={e => setNewShoppingItem(e.target.value)}
                     className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-amber-500"
@@ -1248,7 +1509,6 @@
                               type="button"
                               onClick={() => {
                                 setSearchQuery(item.name);
-                                setCompareMode("unit");
                                 setTab("search");
                               }}
                               className="text-[11px] bg-indigo-50 text-indigo-700 px-2 py-1 rounded-lg font-bold"
@@ -1292,7 +1552,7 @@
                             <button
                               type="button"
                               onClick={() => {
-                                setProductName(item.name);
+                                handleProductNameChange(item.name);
                                 setTab("add");
                               }}
                               className="text-emerald-600 font-bold hover:underline"
@@ -1309,7 +1569,7 @@
             </div>
           )}
 
-          {/* タブ1：最安値検索＆比較 */}
+          {/* タブ1：最安値検索＆比較（同一商品グループ内で単価比較） */}
           {tab === "search" && (
             <div className="p-4 space-y-3.5">
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">
@@ -1317,7 +1577,7 @@
                   <div className="relative flex-1">
                     <input
                       type="text"
-                      placeholder="商品名・お店で検索（例: 洗剤、卵）"
+                      placeholder="商品名・お店で検索（例: 無洗米、洗剤）"
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
                       className="w-full pl-3 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-indigo-500"
@@ -1339,27 +1599,6 @@
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setCompareMode("unit")}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition ${
-                      compareMode === "unit" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
-                    }`}
-                  >
-                    📏 単価順（サイズ違い比較）
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCompareMode("group")}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition ${
-                      compareMode === "group" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
-                    }`}
-                  >
-                    📦 商品ごとにまとめる
-                  </button>
-                </div>
-
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
                   {["すべて", ...CATEGORIES].map(cat => (
                     <button
@@ -1377,13 +1616,13 @@
                 </div>
               </div>
 
-              {filteredRecords.length === 0 ? (
+              {groupedComparisons.length === 0 ? (
                 <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 space-y-3 p-4">
                   <p className="text-sm text-slate-500">該当する価格データがありません</p>
                   <button
                     onClick={() => {
                       if (searchQuery && !/^\d+$/.test(searchQuery)) {
-                        setProductName(searchQuery);
+                        handleProductNameChange(searchQuery);
                       }
                       setTab("add");
                     }}
@@ -1391,77 +1630,6 @@
                   >
                     この商品の価格を新しく登録する
                   </button>
-                </div>
-              ) : compareMode === "unit" ? (
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="px-3.5 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex justify-between items-center">
-                    <span className="text-xs font-bold text-indigo-900">
-                      実質単価が安い順（{flatUnitSortedRecords.length}件）
-                    </span>
-                    <span className="text-[11px] text-indigo-600">大容量・小容量を横断比較</span>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {flatUnitSortedRecords.map((entry, idx) => {
-                      const isCheapest = idx === 0;
-                      return (
-                        <div
-                          key={entry.id}
-                          className={`p-3.5 flex items-center justify-between gap-2 ${
-                            isCheapest ? "bg-amber-50/60" : ""
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {isCheapest ? (
-                                <span className="text-[11px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-md">
-                                  👑 単価1位
-                                </span>
-                              ) : (
-                                <span className="text-[11px] font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md">
-                                  {idx + 1}位
-                                </span>
-                              )}
-                              <span className="font-bold text-sm text-slate-800">{entry.store}</span>
-                              <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                                {entry.perUnitLabel} ¥{Number(entry.perUnitPrice).toFixed(1)}
-                              </span>
-                            </div>
-
-                            <div className="font-bold text-xs text-slate-700 mt-1 truncate">
-                              {entry.productName}（{entry.quantity}{entry.unit}）
-                            </div>
-
-                            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
-                              <span>{entry.date}</span>
-                              {entry.memo && <span className="text-slate-500">📝 {entry.memo}</span>}
-                            </div>
-                          </div>
-
-                          <div className="text-right shrink-0 flex items-center gap-1.5">
-                            <div>
-                              <div className={`font-bold text-base ${isCheapest ? "text-rose-600" : "text-slate-800"}`}>
-                                ¥{Number(entry.price).toLocaleString()}
-                              </div>
-                              <div className="text-[10px] text-slate-400">本体税込</div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setTrendTarget({ productName: entry.productName, jan: entry.jan })}
-                              className="text-[11px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-1 rounded-lg font-bold"
-                            >
-                              📈 推移
-                            </button>
-                            <button
-                              onClick={() => handleDeleteRecord(entry.id)}
-                              className="text-slate-300 hover:text-rose-500 text-xs px-1 py-1"
-                            >
-                              削除
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1473,24 +1641,26 @@
                             <span className="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full">
                               {group.category}
                             </span>
-                            {group.jan && (
-                              <span className="text-[10px] text-slate-400">JAN: {group.jan}</span>
+                            {group.entries.length > 1 && (
+                              <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-full">
+                                {group.entries.length}件を比較中
+                              </span>
                             )}
                           </div>
-                          <h2 className="font-bold text-base text-slate-800 mt-1">{group.productName}</h2>
+                          <h2 className="font-bold text-base text-slate-800 mt-1">{group.baseName}</h2>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => setTrendTarget({ productName: group.productName, jan: group.jan })}
+                            onClick={() => setTrendTarget({ baseName: group.baseName, productName: group.best.productName })}
                             className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg font-bold"
                           >
                             📈 推移
                           </button>
                           <button
                             onClick={() => {
-                              setJanCode(group.jan || "");
-                              setProductName(group.productName);
+                              setJanCode(group.best.jan || "");
+                              setProductName(group.baseName);
                               setCategory(group.category || "食料品");
                               setQuantity(String(group.best.quantity || 1));
                               setUnit(group.best.unit || "個");
@@ -1513,11 +1683,11 @@
                                 isCheapest ? "bg-amber-50/60" : ""
                               }`}
                             >
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   {isCheapest ? (
                                     <span className="text-[11px] font-bold bg-amber-500 text-white px-2 py-0.5 rounded-md">
-                                      👑 最安値
+                                      👑 単価最安
                                     </span>
                                   ) : (
                                     <span className="text-[11px] font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md">
@@ -1525,13 +1695,14 @@
                                     </span>
                                   )}
                                   <span className="font-bold text-sm text-slate-800">{entry.store}</span>
+                                  <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                    {entry.perUnitLabel} ¥{Number(entry.perUnitPrice).toFixed(1)}
+                                  </span>
                                 </div>
 
-                                <div className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
-                                  <span>{entry.quantity}{entry.unit}入</span>
-                                  <span className="font-bold text-indigo-700">
-                                    （{entry.perUnitLabel} ¥{Number(entry.perUnitPrice).toFixed(1)}）
-                                  </span>
+                                <div className="text-xs text-slate-600 mt-1 flex items-center gap-2 flex-wrap">
+                                  <span className="font-medium">{entry.productName}</span>
+                                  <span className="text-slate-400">({entry.quantity}{entry.unit})</span>
                                   <span className="text-slate-400">{entry.date}</span>
                                 </div>
                                 {entry.memo && (
@@ -1539,19 +1710,29 @@
                                 )}
                               </div>
 
-                              <div className="text-right shrink-0 flex items-center gap-2">
+                              <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
                                 <div>
-                                  <div className={`font-bold text-lg ${isCheapest ? "text-rose-600" : "text-slate-800"}`}>
+                                  <span className={`font-bold text-base ${isCheapest ? "text-rose-600" : "text-slate-800"}`}>
                                     ¥{Number(entry.price).toLocaleString()}
-                                  </div>
-                                  <div className="text-[10px] text-slate-400">税込</div>
+                                  </span>
+                                  <span className="text-[10px] text-slate-400 ml-0.5">税込</span>
                                 </div>
-                                <button
-                                  onClick={() => handleDeleteRecord(entry.id)}
-                                  className="text-slate-300 hover:text-rose-500 text-xs px-1 py-1"
-                                >
-                                  削除
-                                </button>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingRecord(entry)}
+                                    className="text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-medium"
+                                  >
+                                    編集
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRecord(entry.id)}
+                                    className="text-[11px] text-slate-400 hover:text-rose-600 px-1.5 py-0.5"
+                                  >
+                                    削除
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           );
@@ -1594,16 +1775,21 @@
                   <input
                     type="text"
                     required
-                    placeholder="例: アタックZERO 詰替、たまご10個入"
+                    placeholder="例: 無洗米10kg、無洗米 5kg、エンジンオイル 4L"
                     value={productName}
-                    onChange={e => setProductName(e.target.value)}
+                    onChange={e => handleProductNameChange(e.target.value)}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:border-emerald-500"
                   />
+                  {productName.trim() && (
+                    <p className="text-[11px] text-indigo-600 mt-1 px-1">
+                      まとめグループ名：「{getBaseProductName(productName)}」として比較されます
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">カテゴリ</label>
+                    <label className="block text-xs text-slate-500 mb-1">カテゴリー</label>
                     <select
                       value={category}
                       onChange={e => setCategory(e.target.value)}
@@ -1630,7 +1816,7 @@
                     <input
                       type="text"
                       required
-                      placeholder="お店の名前を入力（例: コストコ、ヨドバシ）"
+                      placeholder="お店の名前を入力（例: コストコ、オートバックス）"
                       value={customStore}
                       onChange={e => setCustomStore(e.target.value)}
                       className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl text-sm font-medium focus:outline-none focus:border-emerald-500"
@@ -1667,7 +1853,7 @@
                       type="number"
                       inputMode="numeric"
                       required
-                      placeholder="例: 298"
+                      placeholder="例: 3980"
                       value={rawPrice}
                       onChange={e => setRawPrice(e.target.value)}
                       className="w-1/2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-lg font-bold"
@@ -1872,6 +2058,16 @@
                 </button>
               </form>
             </div>
+          )}
+
+          {/* 記録編集モーダル */}
+          {editingRecord && (
+            <EditRecordModal
+              record={editingRecord}
+              stores={stores}
+              onSave={handleUpdateRecord}
+              onClose={() => setEditingRecord(null)}
+            />
           )}
 
           {/* 価格推移グラフモーダル */}
