@@ -51,6 +51,9 @@
     const ROOM_PATH = "sokone_rooms/kaito_ayumi";
 
     const DEFAULT_STORES = [
+      "ゲンキー木戸",
+      "平和堂和迩",
+      "アル・プラザ堅田",
       "平和堂",
       "フレンドマート",
       "ドラッグユタカ",
@@ -125,7 +128,6 @@
       const cleanJan = (jan || "").replace(/\D/g, "");
       if (!cleanJan) return null;
 
-      // 1. Yahoo!ショッピング API v3（CORSプロキシ経由フォールバック付き）
       try {
         const yahooUrl = `https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch?appid=${encodeURIComponent(YAHOO_CLIENT_ID)}&jan_code=${cleanJan}&results=1`;
         const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(yahooUrl)}`;
@@ -150,7 +152,6 @@
         console.warn("Yahoo lookup skipped:", e);
       }
 
-      // 2. Open Food Facts API（食品・飲料向け・CORS対応）
       try {
         const offRes = await fetch(`https://world.openfoodfacts.org/api/v0/product/${cleanJan}.json`);
         if (offRes.ok) {
@@ -263,10 +264,11 @@
       const [authLoading, setAuthLoading] = useState(true);
       const [authError, setAuthError] = useState("");
 
-      const [products, setProducts] = useState([]); // 商品マスタ（JAN紐づけ）
-      const [records, setRecords] = useState([]);   // 価格履歴
+      const [products, setProducts] = useState([]);
+      const [records, setRecords] = useState([]);
+      const [stores, setStores] = useState(DEFAULT_STORES);
 
-      const [tab, setTab] = useState("search"); // "search" | "add" | "history"
+      const [tab, setTab] = useState("search"); // "search" | "add" | "stores"
       const [searchQuery, setSearchQuery] = useState("");
       const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("すべて");
 
@@ -278,15 +280,20 @@
       const [janCode, setJanCode] = useState("");
       const [productName, setProductName] = useState("");
       const [category, setCategory] = useState("食料品");
-      const [store, setStore] = useState("平和堂");
+      const [store, setStore] = useState(DEFAULT_STORES[0]);
       const [customStore, setCustomStore] = useState("");
       const [rawPrice, setRawPrice] = useState("");
-      const [taxMode, setTaxMode] = useState("included"); // "included" | "8" | "10"
+      const [taxMode, setTaxMode] = useState("included");
       const [quantity, setQuantity] = useState("1");
       const [unit, setUnit] = useState("個");
       const [memo, setMemo] = useState("");
       const [recordDate, setRecordDate] = useState(() => new Date().toISOString().slice(0, 10));
       const [recordedBy, setRecordedBy] = useState("海斗");
+
+      // 購入先リスト管理用
+      const [newStoreInput, setNewStoreInput] = useState("");
+      const [editingStoreIdx, setEditingStoreIdx] = useState(null);
+      const [editingStoreName, setEditingStoreName] = useState("");
 
       useEffect(() => {
         const timer = setInterval(() => {
@@ -317,7 +324,7 @@
 
       useEffect(() => {
         if (!user || !window.fb) return;
-        const { db, collection, query, orderBy, onSnapshot } = window.fb;
+        const { db, collection, doc, query, orderBy, onSnapshot } = window.fb;
 
         const unsubProd = onSnapshot(collection(db, `${ROOM_PATH}/products`), (snap) => {
           setProducts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -328,8 +335,86 @@
           setRecords(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         });
 
-        return () => { unsubProd(); unsubRec(); };
+        const unsubStores = onSnapshot(doc(db, `${ROOM_PATH}/settings`, "storeList"), (snap) => {
+          if (snap.exists() && Array.isArray(snap.data().stores) && snap.data().stores.length > 0) {
+            const loaded = snap.data().stores;
+            setStores(loaded);
+            setStore(prev => (prev === "__custom__" || loaded.includes(prev)) ? prev : loaded[0]);
+          } else {
+            setStores(DEFAULT_STORES);
+          }
+        });
+
+        return () => { unsubProd(); unsubRec(); unsubStores(); };
       }, [user]);
+
+      // 購入先リストをFirebaseへ保存する共通関数
+      const saveStoreList = async (nextStores) => {
+        setStores(nextStores);
+        if (!window.fb) return;
+        const { db, doc, setDoc } = window.fb;
+        await setDoc(doc(db, `${ROOM_PATH}/settings`, "storeList"), {
+          stores: nextStores,
+          updatedAt: Date.now()
+        });
+      };
+
+      const handleAddStoreFromManager = async (e) => {
+        e.preventDefault();
+        const trimmed = newStoreInput.trim();
+        if (!trimmed) return;
+        if (stores.includes(trimmed)) {
+          setLookupStatus(`「${trimmed}」はすでにリストに登録されています。`);
+          setNewStoreInput("");
+          return;
+        }
+        const next = [trimmed, ...stores];
+        await saveStoreList(next);
+        setNewStoreInput("");
+        setLookupStatus(`購入先に「${trimmed}」を追加しました！`);
+      };
+
+      const handleMoveStore = async (index, direction) => {
+        const targetIndex = index + direction;
+        if (targetIndex < 0 || targetIndex >= stores.length) return;
+        const next = [...stores];
+        const [moved] = next.splice(index, 1);
+        next.splice(targetIndex, 0, moved);
+        await saveStoreList(next);
+      };
+
+      const handleStartEditStore = (index) => {
+        setEditingStoreIdx(index);
+        setEditingStoreName(stores[index]);
+      };
+
+      const handleSaveEditStore = async (index) => {
+        const trimmed = editingStoreName.trim();
+        if (!trimmed) return;
+        if (stores.some((s, i) => i !== index && s === trimmed)) {
+          alert("同じ名前のお店がすでに存在します。");
+          return;
+        }
+        const next = [...stores];
+        const oldName = next[index];
+        next[index] = trimmed;
+        await saveStoreList(next);
+        if (store === oldName) setStore(trimmed);
+        setEditingStoreIdx(null);
+        setEditingStoreName("");
+      };
+
+      const handleDeleteStore = async (index) => {
+        const target = stores[index];
+        if (stores.length <= 1) {
+          alert("購入先は最低1件残す必要があります。");
+          return;
+        }
+        if (!confirm(`購入先リストから「${target}」を削除しますか？\n（※すでに記録済みの価格データは消えません）`)) return;
+        const next = stores.filter((_, i) => i !== index);
+        await saveStoreList(next);
+        if (store === target) setStore(next[0]);
+      };
 
       const handleLogin = async () => {
         try {
@@ -363,7 +448,6 @@
         const cleanCode = code.replace(/\D/g, "");
         if (!cleanCode) return;
 
-        // 1. まず自分たちの専用辞書（Firebase）を検索
         const savedProduct = products.find(p => p.jan === cleanCode);
 
         if (mode === "search") {
@@ -385,7 +469,6 @@
           return;
         }
 
-        // mode === "add"（新規価格登録）
         setTab("add");
         setJanCode(cleanCode);
 
@@ -412,8 +495,14 @@
       // 価格記録の保存
       const handleSaveRecord = async (e) => {
         e.preventDefault();
-        const finalStore = store === "__custom__" ? customStore.trim() : store;
+        const isCustom = store === "__custom__";
+        const finalStore = isCustom ? customStore.trim() : store;
         if (!productName.trim() || !finalStore || taxIncludedPrice <= 0) return;
+
+        // 「その他のお店を入力」から新しい店名を入れた場合、購入先リストにも自動追加
+        if (isCustom && !stores.includes(finalStore)) {
+          await saveStoreList([...stores, finalStore]);
+        }
 
         const qtyNum = Math.max(0.01, Number(quantity) || 1);
         const unitInfo = calcUnitPrice(taxIncludedPrice, qtyNum, unit);
@@ -421,7 +510,6 @@
 
         const { db, collection, doc, setDoc, addDoc } = window.fb;
 
-        // JANコードがある場合は専用商品辞書（products）にも保存・更新
         if (cleanJan) {
           await setDoc(doc(db, `${ROOM_PATH}/products`, cleanJan), {
             jan: cleanJan,
@@ -449,9 +537,12 @@
           createdAt: Date.now()
         });
 
-        // 連続入力しやすいよう価格とメモだけリセット
         setRawPrice("");
         setMemo("");
+        if (isCustom) {
+          setStore(finalStore);
+          setCustomStore("");
+        }
         setLookupStatus(`「${productName.trim()}」（${finalStore} ¥${taxIncludedPrice.toLocaleString()}）を記録しました！`);
         setTab("search");
         setSearchQuery(productName.trim());
@@ -479,7 +570,6 @@
           );
         });
 
-        // 商品名（またはJAN）ごとにグルーピング
         const map = new Map();
         filtered.forEach(item => {
           const key = item.jan ? `jan:${item.jan}` : `name:${item.productName.trim().toLowerCase()}`;
@@ -495,7 +585,6 @@
           map.get(key).entries.push(item);
         });
 
-        // 各商品の中で実質単価が安い順にソート
         const groups = Array.from(map.values()).map(g => {
           const sorted = [...g.entries].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
           return {
@@ -542,11 +631,11 @@
             </button>
           </header>
 
-          {/* ナビゲーションタブ */}
-          <div className="p-4 pb-2 flex gap-2">
+          {/* ナビゲーションタブ（3タブ） */}
+          <div className="p-4 pb-2 grid grid-cols-3 gap-1.5">
             <button
               onClick={() => setTab("search")}
-              className={`flex-1 py-2.5 text-sm font-bold rounded-xl transition ${
+              className={`py-2.5 text-xs sm:text-sm font-bold rounded-xl transition ${
                 tab === "search" ? "bg-indigo-600 text-white shadow-sm" : "bg-white text-slate-600 border border-slate-200"
               }`}
             >
@@ -554,11 +643,19 @@
             </button>
             <button
               onClick={() => setTab("add")}
-              className={`flex-1 py-2.5 text-sm font-bold rounded-xl transition ${
+              className={`py-2.5 text-xs sm:text-sm font-bold rounded-xl transition ${
                 tab === "add" ? "bg-emerald-600 text-white shadow-sm" : "bg-white text-slate-600 border border-slate-200"
               }`}
             >
-              ＋ 価格を登録
+              ＋ 価格登録
+            </button>
+            <button
+              onClick={() => setTab("stores")}
+              className={`py-2.5 text-xs sm:text-sm font-bold rounded-xl transition ${
+                tab === "stores" ? "bg-slate-800 text-white shadow-sm" : "bg-white text-slate-600 border border-slate-200"
+              }`}
+            >
+              購入先管理
             </button>
           </div>
 
@@ -780,21 +877,24 @@
                       onChange={e => setStore(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold"
                     >
-                      {DEFAULT_STORES.map(s => <option key={s} value={s}>{s}</option>)}
-                      <option value="__custom__">＋ その他のお店を入力</option>
+                      {stores.map(s => <option key={s} value={s}>{s}</option>)}
+                      <option value="__custom__">＋ その他のお店を入力（自動追加）</option>
                     </select>
                   </div>
                 </div>
 
                 {store === "__custom__" && (
-                  <input
-                    type="text"
-                    required
-                    placeholder="お店の名前を入力（例: コストコ、ヨドバシ）"
-                    value={customStore}
-                    onChange={e => setCustomStore(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                  />
+                  <div className="space-y-1">
+                    <input
+                      type="text"
+                      required
+                      placeholder="お店の名前を入力（例: コストコ、ヨドバシ）"
+                      value={customStore}
+                      onChange={e => setCustomStore(e.target.value)}
+                      className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl text-sm font-medium focus:outline-none focus:border-emerald-500"
+                    />
+                    <p className="text-[11px] text-slate-400 px-1">※ 記録すると購入先リストにも自動で追加されます</p>
+                  </div>
                 )}
 
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
@@ -892,6 +992,114 @@
                   この価格を記録する
                 </button>
               </form>
+            </div>
+          )}
+
+          {/* タブ3：購入先リスト管理 */}
+          {tab === "stores" && (
+            <div className="p-4 space-y-4">
+              <form onSubmit={handleAddStoreFromManager} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">
+                <label className="block text-xs font-bold text-slate-700">新しい購入先を追加</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="例: ドラッグユタカ堅田店、コストコ"
+                    value={newStoreInput}
+                    onChange={e => setNewStoreInput(e.target.value)}
+                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-slate-800"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl shrink-0 hover:bg-slate-800 transition"
+                  >
+                    追加
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  ※ 上にあるお店ほど価格登録画面で選びやすくなります（夫婦で自動同期されます）
+                </p>
+              </form>
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
+                  <span className="text-xs font-bold text-slate-700">登録済みの購入先（{stores.length}件）</span>
+                  <span className="text-[11px] text-slate-400">↑↓で並び替え</span>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {stores.map((s, idx) => (
+                    <div key={`${s}-${idx}`} className="p-3 flex items-center justify-between gap-2">
+                      {editingStoreIdx === idx ? (
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={editingStoreName}
+                            onChange={e => setEditingStoreName(e.target.value)}
+                            autoFocus
+                            className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-indigo-400 rounded-lg text-sm font-bold focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditStore(idx)}
+                            className="px-2.5 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg shrink-0"
+                          >
+                            保存
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingStoreIdx(null)}
+                            className="px-2 py-1.5 bg-slate-100 text-slate-600 text-xs rounded-lg shrink-0"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs text-slate-400 w-5 text-right shrink-0">{idx + 1}.</span>
+                            <span className="font-bold text-sm text-slate-800 truncate">{s}</span>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveStore(idx, -1)}
+                              className="w-7 h-7 flex items-center justify-center rounded-lg border border-slate-200 text-xs text-slate-600 disabled:opacity-30 hover:bg-slate-50"
+                              title="上へ移動"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === stores.length - 1}
+                              onClick={() => handleMoveStore(idx, 1)}
+                              className="w-7 h-7 flex items-center justify-center rounded-lg border border-slate-200 text-xs text-slate-600 disabled:opacity-30 hover:bg-slate-50"
+                              title="下へ移動"
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditStore(idx)}
+                              className="px-2 py-1 text-xs text-indigo-600 hover:bg-indigo-50 rounded-lg font-medium"
+                            >
+                              編集
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStore(idx)}
+                              className="px-2 py-1 text-xs text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                            >
+                              削除
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
