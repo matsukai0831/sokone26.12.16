@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ふたりの底値帳</title>
+  <title>ふたりの底値帳 v1.2</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -41,6 +41,8 @@
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
+
+    const APP_VERSION = "v1.2";
 
     const ALLOWED_EMAILS = [
       "kaikaikaikaikaitokunezweb@gmail.com",
@@ -179,6 +181,324 @@
       return null;
     }
 
+    // 価格推移グラフモーダル（軽量SVG実装）
+    function PriceTrendModal({ target, records, onClose }) {
+      const [metric, setMetric] = useState("unit"); // "unit" (実質単価) | "total" (本体税込)
+      const [scope, setScope] = useState("exact"); // "exact" (同一商品) | "broad" (関連キーワード含む)
+      const [selectedIdx, setSelectedIdx] = useState(null);
+
+      // 対象データの抽出と時系列ソート
+      const series = useMemo(() => {
+        const targetName = (target.productName || "").trim().toLowerCase();
+        const targetJan = (target.jan || "").trim();
+        // 関連検索用の先頭キーワード（スペース区切りの最初の単語、または先頭4文字）
+        const shortKeyword = targetName.split(/[\s ]+/)[0].slice(0, 6);
+
+        const matched = records.filter(r => {
+          if (scope === "exact") {
+            if (targetJan && r.jan) return r.jan === targetJan;
+            return (r.productName || "").trim().toLowerCase() === targetName;
+          } else {
+            if (!shortKeyword) return true;
+            return (r.productName || "").toLowerCase().includes(shortKeyword);
+          }
+        });
+
+        // 日付昇順（古い順→新しい順）に並べ替え
+        return [...matched].sort((a, b) => {
+          const dA = a.date || "";
+          const dB = b.date || "";
+          if (dA !== dB) return dA.localeCompare(dB);
+          return (a.createdAt || 0) - (b.createdAt || 0);
+        });
+      }, [target, records, scope]);
+
+      // 選択中の点（デフォルトは最新の記録）
+      useEffect(() => {
+        if (series.length > 0) {
+          setSelectedIdx(series.length - 1);
+        } else {
+          setSelectedIdx(null);
+        }
+      }, [series]);
+
+      const stats = useMemo(() => {
+        if (series.length === 0) return null;
+        const vals = series.map(s => metric === "unit" ? Number(s.perUnitPrice || s.price) : Number(s.price));
+        const min = Math.min(...vals);
+        const max = Math.max(...vals);
+        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const minEntry = series[vals.indexOf(min)];
+        return { min, max, avg, minEntry };
+      }, [series, metric]);
+
+      // SVG座標計算
+      const chartData = useMemo(() => {
+        if (series.length === 0 || !stats) return null;
+        const width = 320;
+        const height = 160;
+        const padLeft = 42;
+        const padRight = 16;
+        const padTop = 18;
+        const padBottom = 26;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        let minY = stats.min;
+        let maxY = stats.max;
+        if (minY === maxY) {
+          const delta = Math.max(1, Math.round(minY * 0.15));
+          minY = Math.max(0, minY - delta);
+          maxY = maxY + delta;
+        } else {
+          const margin = (maxY - minY) * 0.15;
+          minY = Math.max(0, minY - margin);
+          maxY = maxY + margin;
+        }
+
+        const points = series.map((item, idx) => {
+          const val = metric === "unit" ? Number(item.perUnitPrice || item.price) : Number(item.price);
+          const x = series.length === 1
+            ? padLeft + plotW / 2
+            : padLeft + (idx / (series.length - 1)) * plotW;
+          const y = padTop + plotH - ((val - minY) / (maxY - minY)) * plotH;
+          return { x, y, val, item, idx };
+        });
+
+        const polylineStr = points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+        return { width, height, padLeft, padRight, padTop, padBottom, plotW, plotH, minY, maxY, points, polylineStr };
+      }, [series, stats, metric]);
+
+      const activePoint = selectedIdx !== null && chartData?.points[selectedIdx] ? chartData.points[selectedIdx] : null;
+      const unitLabel = series[0]?.perUnitLabel || "単価";
+
+      return (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90vh] overflow-y-auto p-4 space-y-3.5">
+            <div className="flex justify-between items-start gap-2 border-b border-slate-100 pb-2.5">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-indigo-600">📈 価格・底値の推移グラフ</div>
+                <h3 className="font-bold text-base text-slate-800 truncate">{target.productName}</h3>
+              </div>
+              <button onClick={onClose} className="text-sm text-slate-400 hover:text-slate-600 px-2 py-1 shrink-0">閉じる</button>
+            </div>
+
+            {/* 切替コントロール */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setMetric("unit")}
+                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
+                    metric === "unit" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
+                  }`}
+                >
+                  実質単価
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMetric("total")}
+                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
+                    metric === "total" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"
+                  }`}
+                >
+                  本体価格
+                </button>
+              </div>
+
+              <div className="flex bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setScope("exact")}
+                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
+                    scope === "exact" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"
+                  }`}
+                >
+                  この商品のみ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("broad")}
+                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition ${
+                    scope === "broad" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"
+                  }`}
+                >
+                  サイズ違い含む
+                </button>
+              </div>
+            </div>
+
+            {/* サマリー（最安値・平均・最高値） */}
+            {stats && (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-amber-50 border border-amber-100 p-2 rounded-xl">
+                  <div className="text-[10px] text-amber-700 font-bold">👑 過去底値</div>
+                  <div className="text-sm font-bold text-rose-600 mt-0.5">
+                    ¥{metric === "unit" ? stats.min.toFixed(1) : Math.round(stats.min).toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-slate-500 truncate">{stats.minEntry?.store}</div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 p-2 rounded-xl">
+                  <div className="text-[10px] text-slate-500 font-bold">平均</div>
+                  <div className="text-sm font-bold text-slate-800 mt-0.5">
+                    ¥{metric === "unit" ? stats.avg.toFixed(1) : Math.round(stats.avg).toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-slate-400">{metric === "unit" ? unitLabel : "税込"}</div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 p-2 rounded-xl">
+                  <div className="text-[10px] text-slate-500 font-bold">最高値</div>
+                  <div className="text-sm font-bold text-slate-800 mt-0.5">
+                    ¥{metric === "unit" ? stats.max.toFixed(1) : Math.round(stats.max).toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-slate-400">{series.length}件の記録</div>
+                </div>
+              </div>
+            )}
+
+            {/* 選択中の記録ハイライト */}
+            {activePoint && (
+              <div className="bg-indigo-50/80 border border-indigo-100 px-3 py-2 rounded-xl flex justify-between items-center gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-indigo-950">
+                    {activePoint.item.date} ／ {activePoint.item.store}
+                  </div>
+                  <div className="text-[11px] text-indigo-700 truncate">
+                    {activePoint.item.productName}（{activePoint.item.quantity}{activePoint.item.unit}）
+                    {activePoint.item.memo ? ` ・ ${activePoint.item.memo}` : ""}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-bold text-sm text-indigo-700">
+                    ¥{metric === "unit" ? activePoint.val.toFixed(1) : activePoint.val.toLocaleString()}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {metric === "unit" ? `本体 ¥${Number(activePoint.item.price).toLocaleString()}` : `${activePoint.item.perUnitLabel} ¥${Number(activePoint.item.perUnitPrice).toFixed(1)}`}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SVG折れ線グラフ */}
+            {chartData ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-2">
+                <svg viewBox={`0 0 ${chartData.width} ${chartData.height}`} className="w-full h-auto overflow-visible">
+                  {/* 横補助線（上・中・下） */}
+                  {[0, 0.5, 1].map((ratio, i) => {
+                    const y = chartData.padTop + chartData.plotH * ratio;
+                    const labelVal = chartData.maxY - (chartData.maxY - chartData.minY) * ratio;
+                    return (
+                      <g key={i}>
+                        <line
+                          x1={chartData.padLeft}
+                          y1={y}
+                          x2={chartData.width - chartData.padRight}
+                          y2={y}
+                          stroke="#e2e8f0"
+                          strokeDasharray={i === 1 ? "3 3" : "0"}
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={chartData.padLeft - 5}
+                          y={y + 3}
+                          textAnchor="end"
+                          fontSize="9"
+                          fill="#94a3b8"
+                        >
+                          {metric === "unit" ? labelVal.toFixed(1) : Math.round(labelVal)}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* 折れ線 */}
+                  {chartData.points.length > 1 && (
+                    <polyline
+                      fill="none"
+                      stroke="#4f46e5"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={chartData.polylineStr}
+                    />
+                  )}
+
+                  {/* データ点 */}
+                  {chartData.points.map(p => {
+                    const isSelected = p.idx === selectedIdx;
+                    const isMin = p.val === stats.min;
+                    return (
+                      <g
+                        key={p.item.id}
+                        onClick={() => setSelectedIdx(p.idx)}
+                        className="cursor-pointer"
+                      >
+                        {/* タップ判定を広げる透明円 */}
+                        <circle cx={p.x} cy={p.y} r="12" fill="transparent" />
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={isSelected ? "5.5" : "4"}
+                          fill={isMin ? "#f59e0b" : isSelected ? "#4f46e5" : "#ffffff"}
+                          stroke={isMin ? "#d97706" : "#4f46e5"}
+                          strokeWidth="2"
+                        />
+                        {/* X軸日付ラベル（最初・最後・選択中のみ表示して重なり防止） */}
+                        {(p.idx === 0 || p.idx === chartData.points.length - 1 || isSelected) && (
+                          <text
+                            x={p.x}
+                            y={chartData.height - 6}
+                            textAnchor="middle"
+                            fontSize="8.5"
+                            fill={isSelected ? "#312e81" : "#64748b"}
+                            fontWeight={isSelected ? "bold" : "normal"}
+                          >
+                            {(p.item.date || "").slice(5)}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+                <div className="text-[10px] text-slate-400 text-center mt-1">
+                  ※ グラフの点（黄色＝最安値）をタップすると詳細が見られます
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 text-xs text-slate-400">データがありません</div>
+            )}
+
+            {/* 時系列リスト（タップでグラフの点と連動） */}
+            <div className="space-y-1 max-h-40 overflow-y-auto border-t border-slate-100 pt-2">
+              {[...series].reverse().map((s, revIdx) => {
+                const origIdx = series.length - 1 - revIdx;
+                const isSelected = origIdx === selectedIdx;
+                return (
+                  <button
+                    type="button"
+                    key={s.id}
+                    onClick={() => setSelectedIdx(origIdx)}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex justify-between items-center transition ${
+                      isSelected ? "bg-indigo-50 border border-indigo-200 font-bold" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-slate-400 mr-2">{s.date}</span>
+                      <span className="text-slate-800">{s.store}</span>
+                      <span className="text-slate-400 ml-1">({s.quantity}{s.unit})</span>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="text-indigo-700 font-bold mr-2">{s.perUnitLabel} ¥{Number(s.perUnitPrice).toFixed(1)}</span>
+                      <span className="text-slate-600">¥{Number(s.price).toLocaleString()}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     // バーコードスキャナーモーダル
     function BarcodeScannerModal({ onDetected, onClose }) {
       const [errorMsg, setErrorMsg] = useState("");
@@ -269,10 +589,13 @@
       const [stores, setStores] = useState(DEFAULT_STORES);
       const [shoppingList, setShoppingList] = useState([]);
 
-      const [tab, setTab] = useState("shopping"); // "shopping" | "search" | "add" | "stores"
+      const [tab, setTab] = useState("shopping");
       const [searchQuery, setSearchQuery] = useState("");
       const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("すべて");
-      const [compareMode, setCompareMode] = useState("unit"); // "unit" (サイズ違いも単価順) | "group" (商品別)
+      const [compareMode, setCompareMode] = useState("unit");
+
+      // 推移グラフ対象
+      const [trendTarget, setTrendTarget] = useState(null);
 
       // 買い物リスト用
       const [newShoppingItem, setNewShoppingItem] = useState("");
@@ -703,7 +1026,10 @@
         return (
           <div className="min-h-screen flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 max-w-sm w-full text-center space-y-4">
-              <h1 className="text-xl font-bold text-slate-800">ふたりの底値帳</h1>
+              <div className="flex items-center justify-center gap-2">
+                <h1 className="text-xl font-bold text-slate-800">ふたりの底値帳</h1>
+                <span className="text-[11px] font-bold bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{APP_VERSION}</span>
+              </div>
               <p className="text-sm text-slate-500">海斗・歩実専用の最安値比較＆価格メモアプリ</p>
               {authError && <p className="text-xs text-rose-600 bg-rose-50 p-2 rounded-lg">{authError}</p>}
               <button
@@ -721,7 +1047,10 @@
         <div className="max-w-lg mx-auto min-h-screen pb-24">
           <header className="bg-white border-b border-slate-200 px-4 py-3 sticky top-0 z-10 flex items-center justify-between">
             <div>
-              <h1 className="font-bold text-lg text-slate-800">ふたりの底値帳</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="font-bold text-lg text-slate-800">ふたりの底値帳</h1>
+                <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{APP_VERSION}</span>
+              </div>
               <p className="text-[11px] text-slate-400">登録商品 {products.length}種 / 価格データ {records.length}件</p>
             </div>
             <button onClick={handleLogout} className="text-xs text-slate-400 hover:text-slate-600">
@@ -1040,13 +1369,20 @@
                             </div>
                           </div>
 
-                          <div className="text-right shrink-0 flex items-center gap-2">
+                          <div className="text-right shrink-0 flex items-center gap-1.5">
                             <div>
                               <div className={`font-bold text-base ${isCheapest ? "text-rose-600" : "text-slate-800"}`}>
                                 ¥{Number(entry.price).toLocaleString()}
                               </div>
                               <div className="text-[10px] text-slate-400">本体税込</div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => setTrendTarget({ productName: entry.productName, jan: entry.jan })}
+                              className="text-[11px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-1 rounded-lg font-bold"
+                            >
+                              📈 推移
+                            </button>
                             <button
                               onClick={() => handleDeleteRecord(entry.id)}
                               className="text-slate-300 hover:text-rose-500 text-xs px-1 py-1"
@@ -1065,7 +1401,7 @@
                   {groupedComparisons.map(group => (
                     <div key={group.key} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                       <div className="p-3.5 bg-slate-50/80 border-b border-slate-100 flex justify-between items-start gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full">
                               {group.category}
@@ -1076,19 +1412,28 @@
                           </div>
                           <h2 className="font-bold text-base text-slate-800 mt-1">{group.productName}</h2>
                         </div>
-                        <button
-                          onClick={() => {
-                            setJanCode(group.jan || "");
-                            setProductName(group.productName);
-                            setCategory(group.category || "食料品");
-                            setQuantity(String(group.best.quantity || 1));
-                            setUnit(group.best.unit || "個");
-                            setTab("add");
-                          }}
-                          className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold shrink-0"
-                        >
-                          ＋ 追加
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setTrendTarget({ productName: group.productName, jan: group.jan })}
+                            className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg font-bold"
+                          >
+                            📈 推移
+                          </button>
+                          <button
+                            onClick={() => {
+                              setJanCode(group.jan || "");
+                              setProductName(group.productName);
+                              setCategory(group.category || "食料品");
+                              setQuantity(String(group.best.quantity || 1));
+                              setUnit(group.best.unit || "個");
+                              setTab("add");
+                            }}
+                            className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold"
+                          >
+                            ＋ 追加
+                          </button>
+                        </div>
                       </div>
 
                       <div className="divide-y divide-slate-100">
@@ -1459,6 +1804,15 @@
                 </button>
               </form>
             </div>
+          )}
+
+          {/* 価格推移グラフモーダル */}
+          {trendTarget && (
+            <PriceTrendModal
+              target={trendTarget}
+              records={records}
+              onClose={() => setTrendTarget(null)}
+            />
           )}
 
           {scannerMode && (
