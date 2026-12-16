@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ふたりの底値帳 v1.2</title>
+  <title>ふたりの底値帳 v1.3</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -42,7 +42,7 @@
   <script type="text/babel">
     const { useState, useEffect, useMemo, useRef } = React;
 
-    const APP_VERSION = "v1.2";
+    const APP_VERSION = "v1.3";
 
     const ALLOWED_EMAILS = [
       "kaikaikaikaikaitokunezweb@gmail.com",
@@ -183,15 +183,13 @@
 
     // 価格推移グラフモーダル（軽量SVG実装）
     function PriceTrendModal({ target, records, onClose }) {
-      const [metric, setMetric] = useState("unit"); // "unit" (実質単価) | "total" (本体税込)
-      const [scope, setScope] = useState("exact"); // "exact" (同一商品) | "broad" (関連キーワード含む)
+      const [metric, setMetric] = useState("unit");
+      const [scope, setScope] = useState("exact");
       const [selectedIdx, setSelectedIdx] = useState(null);
 
-      // 対象データの抽出と時系列ソート
       const series = useMemo(() => {
         const targetName = (target.productName || "").trim().toLowerCase();
         const targetJan = (target.jan || "").trim();
-        // 関連検索用の先頭キーワード（スペース区切りの最初の単語、または先頭4文字）
         const shortKeyword = targetName.split(/[\s ]+/)[0].slice(0, 6);
 
         const matched = records.filter(r => {
@@ -204,7 +202,6 @@
           }
         });
 
-        // 日付昇順（古い順→新しい順）に並べ替え
         return [...matched].sort((a, b) => {
           const dA = a.date || "";
           const dB = b.date || "";
@@ -213,7 +210,6 @@
         });
       }, [target, records, scope]);
 
-      // 選択中の点（デフォルトは最新の記録）
       useEffect(() => {
         if (series.length > 0) {
           setSelectedIdx(series.length - 1);
@@ -232,7 +228,6 @@
         return { min, max, avg, minEntry };
       }, [series, metric]);
 
-      // SVG座標計算
       const chartData = useMemo(() => {
         if (series.length === 0 || !stats) return null;
         const width = 320;
@@ -283,7 +278,6 @@
               <button onClick={onClose} className="text-sm text-slate-400 hover:text-slate-600 px-2 py-1 shrink-0">閉じる</button>
             </div>
 
-            {/* 切替コントロール */}
             <div className="grid grid-cols-2 gap-1.5">
               <div className="flex bg-slate-100 p-1 rounded-xl">
                 <button
@@ -328,7 +322,6 @@
               </div>
             </div>
 
-            {/* サマリー（最安値・平均・最高値） */}
             {stats && (
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="bg-amber-50 border border-amber-100 p-2 rounded-xl">
@@ -355,7 +348,6 @@
               </div>
             )}
 
-            {/* 選択中の記録ハイライト */}
             {activePoint && (
               <div className="bg-indigo-50/80 border border-indigo-100 px-3 py-2 rounded-xl flex justify-between items-center gap-2 text-xs">
                 <div className="min-w-0">
@@ -378,11 +370,9 @@
               </div>
             )}
 
-            {/* SVG折れ線グラフ */}
             {chartData ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-2">
                 <svg viewBox={`0 0 ${chartData.width} ${chartData.height}`} className="w-full h-auto overflow-visible">
-                  {/* 横補助線（上・中・下） */}
                   {[0, 0.5, 1].map((ratio, i) => {
                     const y = chartData.padTop + chartData.plotH * ratio;
                     const labelVal = chartData.maxY - (chartData.maxY - chartData.minY) * ratio;
@@ -410,7 +400,6 @@
                     );
                   })}
 
-                  {/* 折れ線 */}
                   {chartData.points.length > 1 && (
                     <polyline
                       fill="none"
@@ -422,7 +411,6 @@
                     />
                   )}
 
-                  {/* データ点 */}
                   {chartData.points.map(p => {
                     const isSelected = p.idx === selectedIdx;
                     const isMin = p.val === stats.min;
@@ -432,7 +420,6 @@
                         onClick={() => setSelectedIdx(p.idx)}
                         className="cursor-pointer"
                       >
-                        {/* タップ判定を広げる透明円 */}
                         <circle cx={p.x} cy={p.y} r="12" fill="transparent" />
                         <circle
                           cx={p.x}
@@ -442,7 +429,6 @@
                           stroke={isMin ? "#d97706" : "#4f46e5"}
                           strokeWidth="2"
                         />
-                        {/* X軸日付ラベル（最初・最後・選択中のみ表示して重なり防止） */}
                         {(p.idx === 0 || p.idx === chartData.points.length - 1 || isSelected) && (
                           <text
                             x={p.x}
@@ -467,7 +453,6 @@
               <div className="text-center py-8 text-xs text-slate-400">データがありません</div>
             )}
 
-            {/* 時系列リスト（タップでグラフの点と連動） */}
             <div className="space-y-1 max-h-40 overflow-y-auto border-t border-slate-100 pt-2">
               {[...series].reverse().map((s, revIdx) => {
                 const origIdx = series.length - 1 - revIdx;
@@ -594,7 +579,6 @@
       const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("すべて");
       const [compareMode, setCompareMode] = useState("unit");
 
-      // 推移グラフ対象
       const [trendTarget, setTrendTarget] = useState(null);
 
       // 買い物リスト用
@@ -605,6 +589,8 @@
       // バーコードスキャン
       const [scannerMode, setScannerMode] = useState(null);
       const [lookupStatus, setLookupStatus] = useState("");
+      const [saveError, setSaveError] = useState("");
+      const [isSaving, setIsSaving] = useState(false);
 
       // 新規価格登録フォーム
       const [janCode, setJanCode] = useState("");
@@ -656,49 +642,62 @@
         if (!user || !window.fb) return;
         const { db, collection, doc, query, orderBy, onSnapshot } = window.fb;
 
-        const unsubProd = onSnapshot(collection(db, `${ROOM_PATH}/products`), (snap) => {
-          setProducts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+        const unsubProd = onSnapshot(
+          collection(db, `${ROOM_PATH}/products`),
+          (snap) => setProducts(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+          (err) => setSaveError(`データ読込エラー: ${err.message}`)
+        );
 
         const qRec = query(collection(db, `${ROOM_PATH}/prices`), orderBy("createdAt", "desc"));
-        const unsubRec = onSnapshot(qRec, (snap) => {
-          setRecords(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+        const unsubRec = onSnapshot(
+          qRec,
+          (snap) => setRecords(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+          (err) => setSaveError(`価格データ読込エラー: ${err.message}`)
+        );
 
         const qShop = query(collection(db, `${ROOM_PATH}/shopping_list`), orderBy("createdAt", "asc"));
-        const unsubShop = onSnapshot(qShop, (snap) => {
-          setShoppingList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        });
+        const unsubShop = onSnapshot(
+          qShop,
+          (snap) => setShoppingList(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+          () => {}
+        );
 
-        const unsubStores = onSnapshot(doc(db, `${ROOM_PATH}/settings`, "storeList"), (snap) => {
-          if (snap.exists() && Array.isArray(snap.data().stores) && snap.data().stores.length > 0) {
-            const loaded = snap.data().stores;
-            setStores(loaded);
-            setStore(prev => (prev === "__custom__" || loaded.includes(prev)) ? prev : loaded[0]);
-          } else {
-            setStores(DEFAULT_STORES);
-          }
-        });
+        const unsubStores = onSnapshot(
+          doc(db, `${ROOM_PATH}/settings`, "storeList"),
+          (snap) => {
+            if (snap.exists() && Array.isArray(snap.data().stores) && snap.data().stores.length > 0) {
+              const loaded = snap.data().stores;
+              setStores(loaded);
+              setStore(prev => (prev === "__custom__" || loaded.includes(prev)) ? prev : loaded[0]);
+            } else {
+              setStores(DEFAULT_STORES);
+            }
+          },
+          () => {}
+        );
 
         return () => { unsubProd(); unsubRec(); unsubShop(); unsubStores(); };
       }, [user]);
 
-      // 買い物リスト追加（1件）
       const handleAddShoppingItem = async (e) => {
         e.preventDefault();
         const trimmed = newShoppingItem.trim();
         if (!trimmed || !window.fb) return;
-        const { db, collection, addDoc } = window.fb;
-        await addDoc(collection(db, `${ROOM_PATH}/shopping_list`), {
-          name: trimmed,
-          checked: false,
-          addedBy: recordedBy,
-          createdAt: Date.now()
-        });
-        setNewShoppingItem("");
+        try {
+          setSaveError("");
+          const { db, collection, addDoc } = window.fb;
+          await addDoc(collection(db, `${ROOM_PATH}/shopping_list`), {
+            name: trimmed,
+            checked: false,
+            addedBy: recordedBy,
+            createdAt: Date.now()
+          });
+          setNewShoppingItem("");
+        } catch (err) {
+          setSaveError(`買い物リスト追加エラー: ${err.message}`);
+        }
       };
 
-      // Google Keep等からの一括貼り付け登録
       const handleBulkPasteShopping = async (e) => {
         e.preventDefault();
         const lines = pasteText
@@ -711,48 +710,64 @@
           return;
         }
 
-        const { db, collection, doc, writeBatch } = window.fb;
-        const batch = writeBatch(db);
-        const now = Date.now();
-        lines.forEach((line, idx) => {
-          const ref = doc(collection(db, `${ROOM_PATH}/shopping_list`));
-          batch.set(ref, {
-            name: line,
-            checked: false,
-            addedBy: recordedBy,
-            createdAt: now + idx
+        try {
+          setSaveError("");
+          const { db, collection, doc, writeBatch } = window.fb;
+          const batch = writeBatch(db);
+          const now = Date.now();
+          lines.forEach((line, idx) => {
+            const ref = doc(collection(db, `${ROOM_PATH}/shopping_list`));
+            batch.set(ref, {
+              name: line,
+              checked: false,
+              addedBy: recordedBy,
+              createdAt: now + idx
+            });
           });
-        });
-        await batch.commit();
-        setPasteText("");
-        setShowPasteModal(false);
-        setLookupStatus(`${lines.length}件を買い物リストに追加しました！`);
+          await batch.commit();
+          setPasteText("");
+          setShowPasteModal(false);
+          setLookupStatus(`${lines.length}件を買い物リストに追加しました！`);
+        } catch (err) {
+          setSaveError(`一括追加エラー: ${err.message}`);
+        }
       };
 
       const handleToggleShoppingCheck = async (item) => {
-        const { db, doc, updateDoc } = window.fb;
-        await updateDoc(doc(db, `${ROOM_PATH}/shopping_list`, item.id), {
-          checked: !item.checked
-        });
+        try {
+          const { db, doc, updateDoc } = window.fb;
+          await updateDoc(doc(db, `${ROOM_PATH}/shopping_list`, item.id), {
+            checked: !item.checked
+          });
+        } catch (err) {
+          setSaveError(`更新エラー: ${err.message}`);
+        }
       };
 
       const handleDeleteShoppingItem = async (id) => {
-        const { db, doc, deleteDoc } = window.fb;
-        await deleteDoc(doc(db, `${ROOM_PATH}/shopping_list`, id));
+        try {
+          const { db, doc, deleteDoc } = window.fb;
+          await deleteDoc(doc(db, `${ROOM_PATH}/shopping_list`, id));
+        } catch (err) {
+          setSaveError(`削除エラー: ${err.message}`);
+        }
       };
 
       const handleClearCheckedShopping = async () => {
         const checkedItems = shoppingList.filter(i => i.checked);
         if (checkedItems.length === 0) return;
-        const { db, doc, writeBatch } = window.fb;
-        const batch = writeBatch(db);
-        checkedItems.forEach(item => {
-          batch.delete(doc(db, `${ROOM_PATH}/shopping_list`, item.id));
-        });
-        await batch.commit();
+        try {
+          const { db, doc, writeBatch } = window.fb;
+          const batch = writeBatch(db);
+          checkedItems.forEach(item => {
+            batch.delete(doc(db, `${ROOM_PATH}/shopping_list`, item.id));
+          });
+          await batch.commit();
+        } catch (err) {
+          setSaveError(`一括削除エラー: ${err.message}`);
+        }
       };
 
-      // 買い物リストの各項目に対する最安値候補を検索（実質単価順）
       const findBestMatchesForItem = (itemName) => {
         const q = (itemName || "").trim().toLowerCase();
         if (!q) return [];
@@ -763,7 +778,6 @@
         return [...matches].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
       };
 
-      // 購入先リストをFirebaseへ保存する共通関数
       const saveStoreList = async (nextStores) => {
         setStores(nextStores);
         if (!window.fb) return;
@@ -783,19 +797,28 @@
           setNewStoreInput("");
           return;
         }
-        const next = [trimmed, ...stores];
-        await saveStoreList(next);
-        setNewStoreInput("");
-        setLookupStatus(`購入先に「${trimmed}」を追加しました！`);
+        try {
+          setSaveError("");
+          const next = [trimmed, ...stores];
+          await saveStoreList(next);
+          setNewStoreInput("");
+          setLookupStatus(`購入先に「${trimmed}」を追加しました！`);
+        } catch (err) {
+          setSaveError(`購入先追加エラー: ${err.message}`);
+        }
       };
 
       const handleMoveStore = async (index, direction) => {
         const targetIndex = index + direction;
         if (targetIndex < 0 || targetIndex >= stores.length) return;
-        const next = [...stores];
-        const [moved] = next.splice(index, 1);
-        next.splice(targetIndex, 0, moved);
-        await saveStoreList(next);
+        try {
+          const next = [...stores];
+          const [moved] = next.splice(index, 1);
+          next.splice(targetIndex, 0, moved);
+          await saveStoreList(next);
+        } catch (err) {
+          setSaveError(`並び替えエラー: ${err.message}`);
+        }
       };
 
       const handleStartEditStore = (index) => {
@@ -810,13 +833,17 @@
           alert("同じ名前のお店がすでに存在します。");
           return;
         }
-        const next = [...stores];
-        const oldName = next[index];
-        next[index] = trimmed;
-        await saveStoreList(next);
-        if (store === oldName) setStore(trimmed);
-        setEditingStoreIdx(null);
-        setEditingStoreName("");
+        try {
+          const next = [...stores];
+          const oldName = next[index];
+          next[index] = trimmed;
+          await saveStoreList(next);
+          if (store === oldName) setStore(trimmed);
+          setEditingStoreIdx(null);
+          setEditingStoreName("");
+        } catch (err) {
+          setSaveError(`編集エラー: ${err.message}`);
+        }
       };
 
       const handleDeleteStore = async (index) => {
@@ -826,9 +853,13 @@
           return;
         }
         if (!confirm(`購入先リストから「${target}」を削除しますか？\n（※すでに記録済みの価格データは消えません）`)) return;
-        const next = stores.filter((_, i) => i !== index);
-        await saveStoreList(next);
-        if (store === target) setStore(next[0]);
+        try {
+          const next = stores.filter((_, i) => i !== index);
+          await saveStoreList(next);
+          if (store === target) setStore(next[0]);
+        } catch (err) {
+          setSaveError(`削除エラー: ${err.message}`);
+        }
       };
 
       const handleLogin = async () => {
@@ -842,7 +873,6 @@
 
       const handleLogout = () => window.fb.signOut(window.fb.auth);
 
-      // 税込価格の計算
       const taxIncludedPrice = useMemo(() => {
         const p = Number(rawPrice) || 0;
         if (p <= 0) return 0;
@@ -851,12 +881,10 @@
         return p;
       }, [rawPrice, taxMode]);
 
-      // 登録フォーム側のリアルタイム単価プレビュー
       const previewUnitInfo = useMemo(() => {
         return calcUnitPrice(taxIncludedPrice, quantity, unit);
       }, [taxIncludedPrice, quantity, unit]);
 
-      // バーコード読み取り時の共通ハンドラ
       const handleBarcodeDetected = async (code) => {
         const mode = scannerMode;
         setScannerMode(null);
@@ -907,68 +935,103 @@
         }
       };
 
-      // 価格記録の保存
+      // 価格記録の保存（エラーハンドリング・保存中ガード付き）
       const handleSaveRecord = async (e) => {
         e.preventDefault();
+        if (isSaving) return;
+        setSaveError("");
+
+        if (!window.fb || !window.fb.db) {
+          setSaveError("データベース接続が初期化されていません。ページを再読み込みしてください。");
+          return;
+        }
+
         const isCustom = store === "__custom__";
-        const finalStore = isCustom ? customStore.trim() : store;
-        if (!productName.trim() || !finalStore || taxIncludedPrice <= 0) return;
+        const finalStore = isCustom ? customStore.trim() : (store || stores[0] || DEFAULT_STORES[0]);
 
-        if (isCustom && !stores.includes(finalStore)) {
-          await saveStoreList([...stores, finalStore]);
+        if (!productName.trim()) {
+          setSaveError("商品名を入力してください。");
+          return;
+        }
+        if (!finalStore) {
+          setSaveError("購入先を入力または選択してください。");
+          return;
+        }
+        if (taxIncludedPrice <= 0) {
+          setSaveError("1円以上の価格を入力してください。");
+          return;
         }
 
-        const qtyNum = Math.max(0.01, Number(quantity) || 1);
-        const unitInfo = calcUnitPrice(taxIncludedPrice, qtyNum, unit);
-        const cleanJan = janCode.replace(/\D/g, "");
+        setIsSaving(true);
+        try {
+          if (isCustom && !stores.includes(finalStore)) {
+            await saveStoreList([...stores, finalStore]);
+          }
 
-        const { db, collection, doc, setDoc, addDoc } = window.fb;
+          const qtyNum = Math.max(0.01, Number(quantity) || 1);
+          const unitInfo = calcUnitPrice(taxIncludedPrice, qtyNum, unit);
+          const cleanJan = janCode.replace(/\D/g, "");
 
-        if (cleanJan) {
-          await setDoc(doc(db, `${ROOM_PATH}/products`, cleanJan), {
+          const { db, collection, doc, setDoc, addDoc } = window.fb;
+
+          if (cleanJan) {
+            await setDoc(doc(db, `${ROOM_PATH}/products`, cleanJan), {
+              jan: cleanJan,
+              name: productName.trim(),
+              category,
+              defaultQty: qtyNum,
+              defaultUnit: unit,
+              updatedAt: Date.now()
+            }, { merge: true });
+          }
+
+          await addDoc(collection(db, `${ROOM_PATH}/prices`), {
             jan: cleanJan,
-            name: productName.trim(),
+            productName: productName.trim(),
             category,
-            defaultQty: qtyNum,
-            defaultUnit: unit,
-            updatedAt: Date.now()
-          }, { merge: true });
-        }
+            store: finalStore,
+            price: taxIncludedPrice,
+            quantity: qtyNum,
+            unit,
+            perUnitPrice: Number(unitInfo.perUnit.toFixed(2)),
+            perUnitLabel: unitInfo.label,
+            memo: memo.trim(),
+            date: recordDate,
+            recordedBy,
+            createdAt: Date.now()
+          });
 
-        await addDoc(collection(db, `${ROOM_PATH}/prices`), {
-          jan: cleanJan,
-          productName: productName.trim(),
-          category,
-          store: finalStore,
-          price: taxIncludedPrice,
-          quantity: qtyNum,
-          unit,
-          perUnitPrice: Number(unitInfo.perUnit.toFixed(2)),
-          perUnitLabel: unitInfo.label,
-          memo: memo.trim(),
-          date: recordDate,
-          recordedBy,
-          createdAt: Date.now()
-        });
-
-        setRawPrice("");
-        setMemo("");
-        if (isCustom) {
-          setStore(finalStore);
-          setCustomStore("");
+          setRawPrice("");
+          setMemo("");
+          if (isCustom) {
+            setStore(finalStore);
+            setCustomStore("");
+          }
+          setLookupStatus(`「${productName.trim()}」（${finalStore} ¥${taxIncludedPrice.toLocaleString()}）を記録しました！`);
+          setTab("search");
+          setSearchQuery(productName.trim());
+        } catch (err) {
+          console.error("Save error:", err);
+          if (err.code === "permission-denied") {
+            setSaveError("Firebaseのセキュリティルールで書き込みが拒否されました（sokone_rooms/kaito_ayumi の許可設定を確認してください）。");
+          } else {
+            setSaveError(`保存に失敗しました: ${err.message}`);
+          }
+        } finally {
+          setIsSaving(false);
         }
-        setLookupStatus(`「${productName.trim()}」（${finalStore} ¥${taxIncludedPrice.toLocaleString()}）を記録しました！`);
-        setTab("search");
-        setSearchQuery(productName.trim());
       };
 
       const handleDeleteRecord = async (id) => {
         if (!confirm("この価格記録を削除しますか？")) return;
-        const { db, doc, deleteDoc } = window.fb;
-        await deleteDoc(doc(db, `${ROOM_PATH}/prices`, id));
+        try {
+          const { db, doc, deleteDoc } = window.fb;
+          await deleteDoc(doc(db, `${ROOM_PATH}/prices`, id));
+        } catch (err) {
+          setSaveError(`削除に失敗しました: ${err.message}`);
+        }
       };
 
-      // 検索フィルタ済みレコード
       const filteredRecords = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return records.filter(r => {
@@ -984,12 +1047,10 @@
         });
       }, [records, searchQuery, selectedCategoryFilter]);
 
-      // 単価順ランキング（サイズ違い・別商品も横断比較）
       const flatUnitSortedRecords = useMemo(() => {
         return [...filteredRecords].sort((a, b) => (a.perUnitPrice || a.price) - (b.perUnitPrice || b.price));
       }, [filteredRecords]);
 
-      // 商品ごとのグルーピング比較
       const groupedComparisons = useMemo(() => {
         const map = new Map();
         filteredRecords.forEach(item => {
@@ -1093,6 +1154,15 @@
               購入先管理
             </button>
           </div>
+
+          {saveError && (
+            <div className="px-4 pt-2">
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs px-3 py-2.5 rounded-xl flex justify-between items-start gap-2">
+                <span>⚠️ {saveError}</span>
+                <button onClick={() => setSaveError("")} className="text-rose-500 font-bold shrink-0">×</button>
+              </div>
+            </div>
+          )}
 
           {lookupStatus && (
             <div className="px-4 pt-2">
@@ -1269,7 +1339,6 @@
                   </button>
                 </div>
 
-                {/* 表示切替：サイズ違い単価順 vs 商品別 */}
                 <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
                   <button
                     type="button"
@@ -1324,7 +1393,6 @@
                   </button>
                 </div>
               ) : compareMode === "unit" ? (
-                /* 単価順横断ランキング表示 */
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                   <div className="px-3.5 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex justify-between items-center">
                     <span className="text-xs font-bold text-indigo-900">
@@ -1396,7 +1464,6 @@
                   </div>
                 </div>
               ) : (
-                /* 商品別グループ表示 */
                 <div className="space-y-3">
                   {groupedComparisons.map(group => (
                     <div key={group.key} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1662,9 +1729,10 @@
 
                 <button
                   type="submit"
-                  className="w-full py-3 bg-emerald-600 text-white font-bold rounded-xl text-sm hover:bg-emerald-700 transition shadow-sm"
+                  disabled={isSaving}
+                  className="w-full py-3 bg-emerald-600 text-white font-bold rounded-xl text-sm hover:bg-emerald-700 disabled:opacity-50 transition shadow-sm"
                 >
-                  この価格を記録する
+                  {isSaving ? "保存中..." : "この価格を記録する"}
                 </button>
               </form>
             </div>
